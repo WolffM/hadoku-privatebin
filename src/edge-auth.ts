@@ -37,7 +37,7 @@ export interface EdgeAuthOptions {
 }
 
 /** True when this request carries a valid edge seal. */
-export function edgeVouched(headers: Record<string, unknown>, opts: EdgeAuthOptions): boolean {
+function edgeVouched(headers: Record<string, unknown>, opts: EdgeAuthOptions): boolean {
 	const got = headers['x-edge-auth'];
 	return opts.secret !== '' && typeof got === 'string' && ctEqual(got, opts.secret);
 }
