@@ -82,7 +82,7 @@ contract.
 
 ## How it deploys
 
-A push to `main` runs `.github/workflows/redeploy.yml`, which asks mgmt-api
+A push to `main` runs CI; once it passes, `.github/workflows/redeploy.yml` asks mgmt-api
 to sync and rebuild the shim in its own deploy clone and restart the PM2
 service fronting it. A push that touches `docker-compose.yml` or `cfg/`
 also recreates the PrivateBin container itself afterward, so a new image

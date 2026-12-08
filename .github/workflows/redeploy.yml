@@ -1,6 +1,6 @@
 name: Redeploy on hadoku-site
 
-# Lives in the CHILD repo (WolffM/hadoku-privatebin). On push to main, ask
+# Lives in the CHILD repo (WolffM/hadoku-privatebin). Once CI passes on main, ask
 # hadoku_site to redeploy the `privatebin` PM2 service. hadoku_site's
 # redeploy-service.yml (repository_dispatch: redeploy_service) runs on the
 # self-hosted pm2-host runner and delegates to mgmt-api:
@@ -15,25 +15,62 @@ name: Redeploy on hadoku-site
 # managed out-of-band on the host and is untouched by this workflow.
 
 on:
-  push:
+  # After CI, never beside it: a commit is deployed once its checks have
+  # answered, and only the commit they answered for.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
+  # A manual run deploys this branch's head with no gate.
   workflow_dispatch:
+
+# One deploy at a time, and none is ever cancelled: a run killed between its
+# request and its report leaves a restart nobody recorded. A newer pending run
+# replaces an older pending one, so the latest commit wins. A run that will not
+# deploy (CI was red) takes a group of its own, so it cannot push a real deploy
+# out of the one pending slot.
+concurrency:
+  group: ${{ (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success') && 'deploy-privatebin' || format('deploy-privatebin-skip-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+permissions:
+  actions: read # this workflow's own runs and their artifacts (deploy-decide)
+  contents: read # the compare API
 
 jobs:
   dispatch-redeploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     # Self-hosted by default; `vars.CI_RUNNER` is the on-demand escape hatch
     # and mgmt-api flips it to hosted automatically if every claw is offline.
     runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    # A few seconds of work; the limit covers repo-action's own two minutes of
+    # retries. Passed to report-job below, so a timeout reports as a failure.
+    timeout-minutes: 10
     steps:
       - name: Mark the start, so the reported duration is real
         run: echo "JOB_STARTED_AT=$(date -u +%s)" >> "$GITHUB_ENV"
 
+      # Which commit, and whether anything it serves changed since the last
+      # deploy this workflow asked for. Under workflow_run `github.sha` is the
+      # branch head when the run was created, not the commit CI passed.
+      - name: Decide whether this commit deploys
+        id: decide
+        uses: WolffM/hadoku-actions/deploy-decide@v1
+
       - name: Ask hadoku_site to redeploy privatebin
+        if: steps.decide.outputs.deploy == 'true'
         uses: WolffM/hadoku-actions/repo-action@v1
         with:
           verb: notify
-          body: '{"event_type":"redeploy_service","client_payload":{"service":"privatebin","sha":"${{ github.sha }}"}}'
+          body: '{"event_type":"redeploy_service","client_payload":{"service":"privatebin","sha":"${{ steps.decide.outputs.sha }}"}}'
           service-key: ${{ secrets.KEY_SERVICE_PRIVATEBIN }}
+
+      # What the next run compares against. Only after the request succeeded.
+      - name: Record the deploy
+        if: steps.decide.outputs.deploy == 'true'
+        uses: WolffM/hadoku-actions/deploy-decide/record@v1
+        with:
+          sha: ${{ steps.decide.outputs.sha }}
 
       # A red run is seen by nobody unless it says so itself: nothing polls
       # these repos. `always()` so RECOVERIES report too -- without the success
@@ -46,3 +83,4 @@ jobs:
           job-name: privatebin:redeploy
           service-key: ${{ secrets.KEY_SERVICE_PRIVATEBIN }}
           started-at: ${{ env.JOB_STARTED_AT }}
+          timeout-minutes: 10

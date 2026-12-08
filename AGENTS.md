@@ -78,7 +78,7 @@ rate-limit every friend on the platform.
 
 ## Deploy
 
-Push to `main` → `.github/workflows/redeploy.yml` → mgmt-api syncs and builds
+Push to `main` → CI passes → `.github/workflows/redeploy.yml` → mgmt-api syncs and builds
 the shim in its deploy clone, `/home/hadoku/srv/hadoku-privatebin`, and restarts
 it. The container is the PM2 service `privatebin-backend`, a compose unit over
 this repo's `docker-compose.yml` in that clone (hadoku_site
